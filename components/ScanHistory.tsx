@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react'
 import { ScanResult } from '@/types'
-import { 
+import { getScanHistory } from '@/lib/scanHistory'
+import {
   Clock, 
   FileText, 
   AlertTriangle, 
@@ -26,18 +27,12 @@ export default function ScanHistory({ onSelectScan }: ScanHistoryProps) {
     fetchScanHistory()
   }, [])
 
-  const fetchScanHistory = async () => {
+  const fetchScanHistory = () => {
     try {
-      const response = await fetch('/api/scans/history')
-      const data = await response.json()
-      
-      if (data.success) {
-        setScans(data.data)
-      } else {
-        setError(data.error || 'Failed to fetch scan history')
-      }
+      setScans(getScanHistory())
+      setError('')
     } catch (err) {
-      setError('Network error. Please try again.')
+      setError('Failed to read scan history from this browser.')
     } finally {
       setLoading(false)
     }

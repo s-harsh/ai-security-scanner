@@ -50,10 +50,14 @@ export interface ScanProgress {
   message: string
 }
 
-export interface UploadResponse {
+// Response shape for the (now synchronous) /api/scan/upload and
+// /api/scan/repository Route Handlers: they run the scan to completion
+// within the single request and return the final result directly, instead
+// of the old { success, scanId, message } fire-and-forget shape that
+// required polling /progress and /results.
+export interface ScanResponse {
   success: boolean
-  scanId: string
-  message: string
+  data?: ScanResult
   error?: string
 }
 

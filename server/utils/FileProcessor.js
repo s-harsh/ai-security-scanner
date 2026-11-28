@@ -1,7 +1,10 @@
-const fs = require('fs').promises
+const rawFs = require('fs')
+const fs = rawFs.promises
 const path = require('path')
+const os = require('os')
 const AdmZip = require('adm-zip')
-const simpleGit = require('simple-git')
+const git = require('isomorphic-git')
+const http = require('isomorphic-git/http/node')
 
 // Hosts allowed for repository cloning. Only exact matches (or their
 // subdomains, for self-hosted enterprise instances) are permitted.
@@ -38,9 +41,7 @@ function validateRepoUrl(repoUrl) {
 }
 
 class FileProcessor {
-  constructor() {
-    this.git = simpleGit()
-  }
+  constructor() {}
 
   async extractArchive(filePath, originalName) {
     const extractDir = path.join(path.dirname(filePath), 'extracted', path.basename(filePath, path.extname(filePath)))
@@ -93,13 +94,26 @@ class FileProcessor {
   }
 
   async cloneRepository(repoUrl) {
+    // validateRepoUrl re-runs the https-only + host allowlist check here too,
+    // so this method is safe to call directly and not only via the route
+    // handler's own up-front validation.
     const parsed = validateRepoUrl(repoUrl)
 
-    const cloneDir = path.join(__dirname, '..', 'repos', `repo_${Date.now()}`)
-    await fs.mkdir(path.dirname(cloneDir), { recursive: true })
+    // Use the OS temp directory (writable in Vercel's serverless runtime,
+    // unlike a path under __dirname) and a pure-JS git implementation
+    // (isomorphic-git) since there is no system `git` binary on PATH there.
+    const cloneDir = path.join(os.tmpdir(), `repo_${Date.now()}_${Math.round(Math.random() * 1e9)}`)
+    await fs.mkdir(cloneDir, { recursive: true })
 
     try {
-      await this.git.clone(parsed.toString(), cloneDir)
+      await git.clone({
+        fs: rawFs,
+        http,
+        dir: cloneDir,
+        url: parsed.toString(),
+        depth: 1,
+        singleBranch: true,
+      })
       return cloneDir
     } catch (error) {
       throw new Error(`Failed to clone repository: ${error.message}`)

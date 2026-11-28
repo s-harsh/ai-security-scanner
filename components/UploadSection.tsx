@@ -2,13 +2,13 @@
 
 import { useState, useRef } from 'react'
 import { Upload, Github, AlertCircle, CheckCircle } from 'lucide-react'
-import { UploadResponse } from '@/types'
+import { ScanResponse, ScanResult } from '@/types'
 
 interface UploadSectionProps {
-  onScanStart: (scanId: string) => void
+  onScanComplete: (result: ScanResult) => void
 }
 
-export default function UploadSection({ onScanStart }: UploadSectionProps) {
+export default function UploadSection({ onScanComplete }: UploadSectionProps) {
   const [dragActive, setDragActive] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [repoUrl, setRepoUrl] = useState('')
@@ -50,11 +50,11 @@ export default function UploadSection({ onScanStart }: UploadSectionProps) {
         body: formData,
       })
 
-      const data: UploadResponse = await response.json()
+      const data: ScanResponse = await response.json()
 
-      if (data.success) {
-        setSuccess('File uploaded successfully! Starting scan...')
-        onScanStart(data.scanId)
+      if (data.success && data.data) {
+        setSuccess('Scan completed successfully!')
+        onScanComplete(data.data)
       } else {
         setError(data.error || 'Upload failed')
       }
@@ -90,11 +90,11 @@ export default function UploadSection({ onScanStart }: UploadSectionProps) {
         body: JSON.stringify({ url: repoUrl }),
       })
 
-      const data: UploadResponse = await response.json()
+      const data: ScanResponse = await response.json()
 
-      if (data.success) {
-        setSuccess('Repository scan initiated! Starting analysis...')
-        onScanStart(data.scanId)
+      if (data.success && data.data) {
+        setSuccess('Repository scan completed successfully!')
+        onScanComplete(data.data)
         setRepoUrl('')
       } else {
         setError(data.error || 'Repository scan failed')
