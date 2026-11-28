@@ -3,6 +3,40 @@ const path = require('path')
 const AdmZip = require('adm-zip')
 const simpleGit = require('simple-git')
 
+// Hosts allowed for repository cloning. Only exact matches (or their
+// subdomains, for self-hosted enterprise instances) are permitted.
+const ALLOWED_GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org']
+
+function isAllowedGitHost(hostname) {
+  const host = hostname.toLowerCase()
+  return ALLOWED_GIT_HOSTS.some(allowed => host === allowed || host.endsWith(`.${allowed}`))
+}
+
+// Validates a repository URL against the https-only + host allowlist policy.
+// Throws an Error with a user-facing message if the URL is not allowed;
+// returns the parsed URL otherwise. Exposed so route handlers can reject
+// bad input with a 400 before any cloning/background work starts.
+function validateRepoUrl(repoUrl) {
+  let parsed
+  try {
+    parsed = new URL(repoUrl)
+  } catch (e) {
+    throw new Error('Invalid repository URL')
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only https:// repository URLs are allowed')
+  }
+
+  if (!isAllowedGitHost(parsed.hostname)) {
+    throw new Error(
+      `Repository host not allowed. Allowed hosts: ${ALLOWED_GIT_HOSTS.join(', ')}`
+    )
+  }
+
+  return parsed
+}
+
 class FileProcessor {
   constructor() {
     this.git = simpleGit()
@@ -19,17 +53,31 @@ class FileProcessor {
       
       console.log(`📁 Found ${entries.length} entries in ZIP file`)
       
+      const resolvedExtractDir = path.resolve(extractDir)
+
       for (const entry of entries) {
         const entryPath = path.join(extractDir, entry.entryName)
-        const entryDir = path.dirname(entryPath)
-        
+        const resolvedEntryPath = path.resolve(entryPath)
+
+        // Zip Slip protection: reject any entry that would resolve outside
+        // of the intended extraction directory.
+        if (
+          resolvedEntryPath !== resolvedExtractDir &&
+          !resolvedEntryPath.startsWith(resolvedExtractDir + path.sep)
+        ) {
+          console.warn(`⚠️ Skipping unsafe ZIP entry (path traversal attempt): ${entry.entryName}`)
+          continue
+        }
+
+        const entryDir = path.dirname(resolvedEntryPath)
+
         // Create directory if it doesn't exist
         await fs.mkdir(entryDir, { recursive: true })
-        
+
         if (!entry.isDirectory) {
           // Extract file
           const data = entry.getData()
-          await fs.writeFile(entryPath, data)
+          await fs.writeFile(resolvedEntryPath, data)
           console.log(`📄 Extracted: ${entry.entryName}`)
         } else {
           console.log(`📁 Directory: ${entry.entryName}`)
@@ -45,11 +93,13 @@ class FileProcessor {
   }
 
   async cloneRepository(repoUrl) {
+    const parsed = validateRepoUrl(repoUrl)
+
     const cloneDir = path.join(__dirname, '..', 'repos', `repo_${Date.now()}`)
     await fs.mkdir(path.dirname(cloneDir), { recursive: true })
 
     try {
-      await this.git.clone(repoUrl, cloneDir)
+      await this.git.clone(parsed.toString(), cloneDir)
       return cloneDir
     } catch (error) {
       throw new Error(`Failed to clone repository: ${error.message}`)
@@ -189,3 +239,5 @@ class FileProcessor {
 }
 
 module.exports = FileProcessor
+module.exports.validateRepoUrl = validateRepoUrl
+module.exports.ALLOWED_GIT_HOSTS = ALLOWED_GIT_HOSTS

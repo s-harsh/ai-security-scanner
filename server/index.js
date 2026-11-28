@@ -1,17 +1,49 @@
 const express = require('express')
 const cors = require('cors')
+const rateLimit = require('express-rate-limit')
 const multer = require('multer')
 const path = require('path')
 const fs = require('fs').promises
 const { v4: uuidv4 } = require('uuid')
 const SecurityScanner = require('./scanner/SecurityScanner')
 const FileProcessor = require('./utils/FileProcessor')
+const { validateRepoUrl } = FileProcessor
 
 const app = express()
 const PORT = process.env.PORT || 3001
 
+// Allowed origins for CORS: the deployed frontend and local dev server.
+const ALLOWED_ORIGINS = [
+  'https://ai-security-scanner1.vercel.app',
+  'http://localhost:3000',
+]
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Allow requests with no origin (e.g. curl, server-to-server health checks)
+    if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+      callback(null, true)
+    } else {
+      callback(new Error('Not allowed by CORS'))
+    }
+  },
+}
+
+// Rate limiter for the expensive/abuse-prone scan endpoints (git clone,
+// zip extraction, analysis) which are unauthenticated.
+const scanRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10, // limit each IP to 10 requests per window
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Too many scan requests from this IP, please try again later.',
+  },
+})
+
 // Middleware
-app.use(cors())
+app.use(cors(corsOptions))
 app.use(express.json())
 app.use(express.static('public'))
 
@@ -53,7 +85,7 @@ const scanResults = new Map()
 const scanProgress = new Map()
 
 // Routes
-app.post('/api/scan/upload', upload.single('plugin'), async (req, res) => {
+app.post('/api/scan/upload', scanRateLimiter, upload.single('plugin'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -89,14 +121,25 @@ app.post('/api/scan/upload', upload.single('plugin'), async (req, res) => {
   }
 })
 
-app.post('/api/scan/repository', async (req, res) => {
+app.post('/api/scan/repository', scanRateLimiter, async (req, res) => {
   try {
     const { url } = req.body
-    
+
     if (!url) {
       return res.status(400).json({
         success: false,
         error: 'Repository URL is required'
+      })
+    }
+
+    // Validate the URL up front (https-only + host allowlist) so bad input
+    // is rejected with a clear 400 before any background clone is kicked off.
+    try {
+      validateRepoUrl(url)
+    } catch (validationError) {
+      return res.status(400).json({
+        success: false,
+        error: validationError.message
       })
     }
 
